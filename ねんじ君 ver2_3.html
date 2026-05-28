@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>ねんじ君 ver.2.3</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0;font-family:-apple-system,BlinkMacSystemFont,"Helvetica Neue",sans-serif;}
+html,body{width:100%;height:100%;background:#f4f6f9;overflow:hidden;color:#222;}
+.app{max-width:420px;margin:0 auto;height:100dvh;background:#fff;padding:16px;display:flex;flex-direction:column;gap:14px;}
+h1{text-align:center;color:#1f4e78;font-size:28px;font-weight:900;}
+.card{background:linear-gradient(135deg,#1f4e78,#2c6b9e);color:#fff;border-radius:14px;padding:16px;}
+.balance-title{text-align:center;font-size:14px;margin-bottom:12px;opacity:0.9;}
+.balance-row{display:flex;justify-content:center;align-items:center;gap:4px;flex-wrap:nowrap;width:100%;}
+.select-big{width:88px;font-size:40px;font-weight:900;border:none;border-radius:10px;padding:4px 6px;text-align:center;text-align-last:center;color:#1f4e78;background:#fff;-webkit-appearance:none;}
+.balance-row label{font-size:24px;font-weight:bold;}
+.section-title{font-size:16px;font-weight:bold;color:#1f4e78;border-left:5px solid #1f4e78;padding-left:8px;}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;}
+.row{display:flex;gap:8px;}
+.btn{border:none;border-radius:12px;padding:16px 8px;font-size:18px;font-weight:bold;cursor:pointer;transition:0.1s;}
+.btn:active{transform:scale(0.98);}
+.btn.active{filter:brightness(0.88);}
+.full{grid-column:span 3;background:#fef9c3;border:2px solid #fde047;color:#854d0e;}
+.full.active{background:#fde047;border-color:#ca8a04;color:#713f12;}
+.hour-btn{background:#dbeafe;border:2px solid #93c5fd;color:#1e40af;}
+.hour-btn.active{background:#60a5fa;border-color:#2563eb;color:#fff;}
+.min-btn{background:#dcfce7;border:2px solid #86efac;color:#166534;}
+.min-btn.active{background:#4ade80;border-color:#16a34a;color:#fff;}
+.row .btn{flex:1;}
+.actions{display:flex;gap:10px;margin-top:auto;}
+.undo{flex:1;background:#fee2e2;border:2px solid #fca5a5;color:#991b1b;}
+.undo.disabled{opacity:0.4;pointer-events:none;}
+.submit{flex:2;background:#1f4e78;color:#fff;border:none;}
+.info{font-size:13px;text-align:center;color:#475569;}
+</style>
+</head>
+<body>
+<div class="app">
+
+    <div class="card">
+        <div class="balance-title">現在の年次残</div>
+        <div class="balance-row">
+            <select id="days" class="select-big"></select>
+            <label>日</label>
+            <select id="hours" class="select-big">
+                <option>0</option><option>1</option><option>2</option><option>3</option>
+                <option>4</option><option>5</option><option>6</option><option>7</option>
+            </select>
+            <label>時</label>
+            <select id="mins" class="select-big">
+                <option>0</option><option>15</option><option>30</option><option>45</option>
+            </select>
+            <label>分</label>
+        </div>
+    </div>
+    <div class="section-title">休暇入力</div>
+    <div class="grid">
+        <button class="btn full" id="btnFull">一日</button>
+        <button class="btn hour-btn" data-hour="1">1時間</button>
+        <button class="btn hour-btn" data-hour="2">2時間</button>
+        <button class="btn hour-btn" data-hour="3">3時間</button>
+        <button class="btn hour-btn" data-hour="4">4時間</button>
+        <button class="btn hour-btn" data-hour="5">5時間</button>
+        <button class="btn hour-btn" data-hour="6">6時間</button>
+        <button class="btn hour-btn" data-hour="7">7時間</button>
+    </div>
+    <div class="row">
+        <button class="btn min-btn" data-min="15">15分</button>
+        <button class="btn min-btn" data-min="30">30分</button>
+        <button class="btn min-btn" data-min="45">45分</button>
+    </div>
+    <div class="actions">
+        <button class="btn undo" id="undoBtn">元に戻す</button>
+        <button class="btn submit" id="submitBtn">登録</button>
+    </div>
+    <div class="info">毎月1日に2日付与 / 毎年4月1日に30日上限で繰越</div>
+</div>
+
+<script>
+const STORAGE_KEY = "nenji_v2";
+const MINS_PER_DAY = 465;
+const MONTHLY_GRANT = MINS_PER_DAY * 2;
+
+let state = {
+    balanceMins: MINS_PER_DAY * 10,
+    history: [],
+    lastMonthlyGrant: "",
+    lastYearlyReset: ""
+};
+
+let selection = { type:null, hour:0, min:0 };
+let updatingUI = false;
+
+function save(){
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+}
+
+function load(){
+    const saved = localStorage.getItem(STORAGE_KEY);
+    if(saved) state = JSON.parse(saved);
+}
+
+function setupDays(){
+    const el = document.getElementById("days");
+    for(let i=0;i<=60;i++){
+        const opt = document.createElement("option");
+        opt.value = i;
+        opt.textContent = i;
+        el.appendChild(opt);
+    }
+}
+
+function applyYearlyReset(){
+    const now = new Date();
+    const nowYear = now.getFullYear();
+    const latestResetYear = (now.getMonth() >= 3) ? nowYear : nowYear - 1;
+    const lastResetYear = state.lastYearlyReset
+        ? parseInt(state.lastYearlyReset)
+        : latestResetYear - 1;
+    if(lastResetYear >= latestResetYear) return;
+    for(let y = lastResetYear + 1; y <= latestResetYear; y++){
+        let days = Math.floor(state.balanceMins / MINS_PER_DAY);
+        if(days > 30) days = 30;
+        state.balanceMins = days * MINS_PER_DAY;
+        state.lastYearlyReset = `${y}`;
+        state.history.push({ type:"reset", mins:0, date:`${y}-04-01` });
+    }
+    save();
+}
+
+function applyMonthlyGrant(){
+    const now = new Date();
+    const nowYear  = now.getFullYear();
+    const nowMonth = now.getMonth() + 1;
+    if(!state.lastMonthlyGrant){
+        state.lastMonthlyGrant = `${nowYear}-${nowMonth}`;
+        save();
+        return;
+    }
+    const [lastY, lastM] = state.lastMonthlyGrant.split("-").map(Number);
+    let y = lastY;
+    let m = lastM + 1;
+    if(m > 12){ m = 1; y++; }
+    let granted = false;
+    while(y < nowYear || (y === nowYear && m <= nowMonth)){
+        state.balanceMins += MONTHLY_GRANT;
+        state.lastMonthlyGrant = `${y}-${m}`;
+        state.history.push({ type:"grant", mins:MONTHLY_GRANT, date:`${y}-${String(m).padStart(2,"0")}-01` });
+        granted = true;
+        m++;
+        if(m > 12){ m = 1; y++; }
+    }
+    if(granted) save();
+}
+
+function updateUI(){
+    updatingUI = true;
+    let total = state.balanceMins;
+    if(total < 0) total = 0;
+    const days  = Math.floor(total / MINS_PER_DAY);
+    const remain = total % MINS_PER_DAY;
+    const hours = Math.floor(remain / 60);
+    const mins  = remain % 60;
+    document.getElementById("days").value  = days;
+    document.getElementById("hours").value = hours;
+    document.getElementById("mins").value  = mins;
+    updatingUI = false;
+}
+
+function setBalanceFromUI(){
+    if(updatingUI) return;
+    const d = parseInt(document.getElementById("days").value)  || 0;
+    const h = parseInt(document.getElementById("hours").value) || 0;
+    const m = parseInt(document.getElementById("mins").value)  || 0;
+    state.balanceMins = (d * MINS_PER_DAY) + (h * 60) + m;
+    state.balanceMins = Math.floor(state.balanceMins / 15) * 15;
+    state.history = state.history.filter(item => item.type !== "use");
+    save();
+    updateUndoButton();
+}
+
+function clearActive(){
+    document.querySelectorAll(".btn").forEach(btn => btn.classList.remove("active"));
+}
+
+function updateUndoButton(){
+    const undoBtn = document.getElementById("undoBtn");
+    const hasUndo = state.history.some(item => item.type === "use");
+    undoBtn.classList.toggle("disabled", !hasUndo);
+}
+
+document.getElementById("btnFull").addEventListener("click", ()=>{
+    clearActive();
+    document.getElementById("btnFull").classList.add("active");
+    selection = { type:"full", hour:0, min:0 };
+});
+
+document.querySelectorAll(".hour-btn").forEach(btn=>{
+    btn.addEventListener("click",(e)=>{
+        const hour = parseInt(e.target.dataset.hour);
+        selection.type = "time";
+        if(selection.hour === hour){
+            selection.hour = 0;
+            e.target.classList.remove("active");
+        }else{
+            selection.hour = hour;
+            document.querySelectorAll(".hour-btn").forEach(b=>b.classList.remove("active"));
+            e.target.classList.add("active");
+        }
+    });
+});
+
+document.querySelectorAll(".min-btn").forEach(btn=>{
+    btn.addEventListener("click",(e)=>{
+        const min = parseInt(e.target.dataset.min);
+        selection.type = "time";
+        if(selection.min === min){
+            selection.min = 0;
+            e.target.classList.remove("active");
+        }else{
+            selection.min = min;
+            document.querySelectorAll(".min-btn").forEach(b=>b.classList.remove("active"));
+            e.target.classList.add("active");
+        }
+    });
+});
+
+document.getElementById("submitBtn").addEventListener("click", ()=>{
+    let mins = 0;
+    if(selection.type === "full"){
+        mins = MINS_PER_DAY;
+    }else{
+        mins = (selection.hour * 60) + selection.min;
+    }
+    mins = Math.floor(mins / 15) * 15;
+    if(mins <= 0){ alert("休暇を選択してください"); return; }
+    if(state.balanceMins - mins < 0){ alert("残高不足です"); return; }
+    state.balanceMins -= mins;
+    state.history = state.history.filter(item => item.type !== "use");
+    state.history.push({ type:"use", mins:mins, date:new Date().toISOString().slice(0,10) });
+    save();
+    updateUI();
+    updateUndoButton();
+    clearActive();
+    selection = { type:null, hour:0, min:0 };
+    alert("登録しました");
+});
+
+document.getElementById("undoBtn").addEventListener("click", ()=>{
+    for(let i = state.history.length - 1; i >= 0; i--){
+        const item = state.history[i];
+        if(item.type === "use"){
+            state.balanceMins += item.mins;
+            state.history.splice(i,1);
+            save();
+            updateUI();
+            updateUndoButton();
+            alert("取り消しました");
+            return;
+        }
+    }
+    alert("取り消せる履歴がありません");
+});
+
+document.getElementById("days").addEventListener("change",  setBalanceFromUI);
+document.getElementById("hours").addEventListener("change", setBalanceFromUI);
+document.getElementById("mins").addEventListener("change",  setBalanceFromUI);
+
+setupDays();
+load();
+applyYearlyReset();
+applyMonthlyGrant();
+updateUI();
+updateUndoButton();
+</script>
+</body>
+</html>
